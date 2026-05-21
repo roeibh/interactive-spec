@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Onboarding Checklist · Interactive Spec</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js"></script>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+
+    .view-toggle {
+      position: fixed; top: 16px; right: 16px; z-index: 100;
+      background: white; border: 1px solid #e5e7eb; border-radius: 9999px;
+      display: inline-flex; padding: 4px; box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    }
+    .view-toggle button {
+      padding: 6px 14px; font-size: 13px; font-weight: 500; border-radius: 9999px;
+      color: #6b7280; transition: all 0.15s; background: transparent; border: none; cursor: pointer;
+    }
+    .view-toggle button.active { background: #111827; color: white; }
+    .view-toggle button:hover:not(.active) { color: #111827; }
+    .view-toggle .comment-count {
+      display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 6px;
+      background: #f59e0b; color: white; border-radius: 9999px;
+      font-size: 11px; font-weight: 600; vertical-align: middle;
+    }
+
+    .annotation {
+      display: none; position: absolute; width: 24px; height: 24px;
+      background: #f59e0b; color: white; border-radius: 9999px;
+      font-size: 12px; font-weight: 700; align-items: center; justify-content: center;
+      cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,0.2); z-index: 50; border: none;
+    }
+    body[data-view="annotated"] .annotation { display: flex; }
+    .annotation:hover { transform: scale(1.1); }
+
+    .annotation-panel {
+      position: fixed; right: 0; top: 0; bottom: 0; width: 380px;
+      background: white; border-left: 1px solid #e5e7eb;
+      padding: 56px 24px 24px; overflow-y: auto;
+      transform: translateX(100%); transition: transform 0.2s;
+      z-index: 60; box-shadow: -4px 0 20px rgba(0,0,0,0.08);
+    }
+    .annotation-panel.open { transform: translateX(0); }
+
+    body[data-view="comment"] [data-commentable] {
+      position: relative; outline: 2px dashed transparent; transition: outline-color 0.15s;
+    }
+    body[data-view="comment"] [data-commentable]:hover { outline-color: #3b82f6; }
+    body[data-view="comment"] [data-commentable].has-comment { outline: 2px solid #3b82f6; }
+
+    .comment-add-btn {
+      position: absolute; top: -10px; right: -10px;
+      width: 24px; height: 24px; border-radius: 9999px;
+      background: #3b82f6; color: white; font-size: 16px; line-height: 1;
+      border: none; cursor: pointer; z-index: 51;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+      display: none; align-items: center; justify-content: center;
+    }
+    body[data-view="comment"] [data-commentable]:hover > .comment-add-btn,
+    body[data-view="comment"] [data-commentable].has-comment > .comment-add-btn {
+      display: flex;
+    }
+    body[data-view="comment"] [data-commentable].has-comment > .comment-add-btn { background: #f59e0b; }
+
+    .comment-popup {
+      position: absolute; z-index: 70;
+      background: white; border: 1px solid #e5e7eb; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+      width: 320px; padding: 12px;
+    }
+    .comment-popup .label { font-size: 11px; font-weight: 600; text-transform: uppercase; color: #6b7280; margin-bottom: 6px; }
+    .comment-popup textarea {
+      width: 100%; min-height: 90px; padding: 8px; font-size: 13px;
+      border: 1px solid #e5e7eb; border-radius: 6px; font-family: inherit; resize: vertical;
+    }
+    .comment-popup textarea:focus { outline: 2px solid #3b82f6; outline-offset: -1px; }
+    .comment-popup .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+    .comment-popup button { padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 6px; border: none; cursor: pointer; }
+    .comment-popup .btn-save { background: #3b82f6; color: white; }
+    .comment-popup .btn-delete { background: transparent; color: #dc2626; }
+    .comment-popup .btn-cancel { background: #f3f4f6; color: #111827; }
+
+    .comments-sidebar {
+      position: fixed; right: 0; top: 0; bottom: 0; width: 320px;
+      background: white; border-left: 1px solid #e5e7eb;
+      padding: 64px 16px 16px; overflow-y: auto; display: none; z-index: 40;
+    }
+    body[data-view="comment"] .comments-sidebar { display: block; }
+    body[data-view="comment"] #live-view { margin-right: 320px; }
+    body[data-view="comment"] .view-toggle { right: 336px; }
+
+    .comments-sidebar h3 {
+      font-size: 12px; font-weight: 600; text-transform: uppercase; color: #6b7280;
+      letter-spacing: 0.04em; margin-bottom: 12px; margin-top: 0;
+    }
+    .general-notes-block {
+      margin-bottom: 16px; padding-bottom: 16px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .general-notes-block textarea {
+      width: 100%; min-height: 90px; padding: 8px; font-size: 13px;
+      border: 1px solid #e5e7eb; border-radius: 6px;
+      font-family: inherit; resize: vertical;
+    }
+    .general-notes-block textarea:focus { outline: 2px solid #3b82f6; outline-offset: -1px; }
+    .general-notes-block .saved-indicator {
+      font-size: 11px; color: #10b981; opacity: 0; transition: opacity 0.2s;
+      margin-top: 4px; height: 14px;
+    }
+    .general-notes-block .saved-indicator.show { opacity: 1; }
+    .comment-item {
+      padding: 10px; border: 1px solid #e5e7eb; border-radius: 6px;
+      margin-bottom: 8px; cursor: pointer; transition: background 0.1s;
+    }
+    .comment-item:hover { background: #f9fafb; }
+    .comment-item .anchor-label { font-size: 11px; font-weight: 600; color: #3b82f6; margin-bottom: 4px; }
+    .comment-item .body { font-size: 13px; color: #111827; line-height: 1.4; white-space: pre-wrap; }
+    .comments-sidebar .empty {
+      font-size: 13px; color: #9ca3af; padding: 12px; text-align: center;
+      border: 1px dashed #e5e7eb; border-radius: 6px;
+    }
+    .submit-bar {
+      position: sticky; bottom: 0; background: white; padding-top: 12px;
+      border-top: 1px solid #e5e7eb; margin-top: 12px;
+    }
+    .submit-bar button {
+      width: 100%; padding: 10px; background: #111827; color: white;
+      font-size: 14px; font-weight: 600; border-radius: 8px; border: none; cursor: pointer;
+    }
+    .submit-bar button:disabled { background: #d1d5db; cursor: not-allowed; }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+      display: none; align-items: center; justify-content: center; z-index: 90;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: white; border-radius: 12px; padding: 24px; width: min(560px, 90vw); max-height: 80vh; overflow-y: auto; }
+    .modal h2 { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+    .modal .modal-sub { font-size: 13px; color: #6b7280; margin-bottom: 16px; }
+    .modal .cta-row { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .modal .cta-row button { flex: 1; min-width: 120px; padding: 10px; font-size: 13px; font-weight: 600; border-radius: 8px; border: 1px solid #e5e7eb; background: white; cursor: pointer; }
+    .modal .cta-row button.primary { background: #111827; color: white; border-color: #111827; }
+    .modal .preview {
+      background: #f9fafb; border-radius: 6px; padding: 12px;
+      font-family: ui-monospace, monospace; font-size: 12px; color: #374151;
+      max-height: 240px; overflow: auto; white-space: pre-wrap;
+    }
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: #111827; color: white; padding: 10px 20px; border-radius: 8px;
+      font-size: 13px; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 100;
+    }
+    .toast.show { opacity: 1; }
+
+    .state-switcher {
+      display: none; position: fixed; top: 70px; right: 16px; z-index: 80;
+      background: white; border: 1px solid #e5e7eb; border-radius: 8px;
+      padding: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); width: 220px;
+    }
+    body[data-view="annotated"] .state-switcher { display: block; }
+    .state-switcher .label { font-size: 11px; font-weight: 600; text-transform: uppercase; color: #6b7280; margin-bottom: 6px; }
+    .state-switcher button {
+      display: block; width: 100%; text-align: left; padding: 6px 10px;
+      font-size: 13px; border-radius: 6px; border: none; background: transparent;
+      cursor: pointer; color: #111827;
+    }
+    .state-switcher button.active { background: #f3f4f6; font-weight: 600; }
+
+    body[data-view="live"] .annotation,
+    body[data-view="live"] .annotation-panel,
+    body[data-view="live"] #spec-view,
+    body[data-view="annotated"] #spec-view,
+    body[data-view="comment"] #spec-view,
+    body[data-view="spec"] #live-view,
+    body[data-view="spec"] .state-switcher,
+    body[data-view="spec"] .comments-sidebar { display: none; }
+
+    #spec-rendered { max-width: 760px; margin: 0 auto; padding: 64px 24px; line-height: 1.7; color: #111827; }
+    #spec-rendered h1 { font-size: 2rem; font-weight: 700; margin-bottom: 1rem; }
+    #spec-rendered h2 { font-size: 1.5rem; font-weight: 600; margin-top: 2rem; margin-bottom: 0.75rem; }
+    #spec-rendered h3 { font-size: 1.125rem; font-weight: 600; margin-top: 1.5rem; margin-bottom: 0.5rem; }
+    #spec-rendered p { margin-bottom: 1rem; }
+    #spec-rendered ul, #spec-rendered ol { margin-bottom: 1rem; padding-left: 1.5rem; }
+    #spec-rendered li { margin-bottom: 0.25rem; list-style: disc; }
+    #spec-rendered code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 0.875em; }
+
+    .pill-shadow { box-shadow: 0 8px 28px rgba(79, 70, 229, 0.35); }
+    .step-row.complete .step-text { text-decoration: line-through; color: #9ca3af; }
+    .step-row.active { border-left: 3px solid #4f46e5; padding-left: 13px; background: #f5f3ff; }
+    .step-row.dimmed { opacity: 0.55; }
+    @keyframes confetti-fall {
+      0% { transform: translateY(-100px) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(400px) rotate(720deg); opacity: 0; }
+    }
+    .confetti { position: absolute; width: 8px; height: 12px; animation: confetti-fall 2s ease-out forwards; }
+  </style>
+</head>
+<body data-view="live" class="bg-gray-50 min-h-screen"
+      data-spec-path="docs/superpowers/specs/2026-05-21-onboarding-checklist-design.md"
+      data-spec-title="Onboarding Checklist Design"
+      data-state="collapsed">
+
+  <div class="view-toggle" role="tablist" aria-label="View mode">
+    <button data-view-target="live" class="active" type="button">Live</button>
+    <button data-view-target="annotated" type="button">Annotated</button>
+    <button data-view-target="comment" type="button">
+      Comment<span class="comment-count" id="comment-count" style="display:none">0</span>
+    </button>
+    <button data-view-target="spec" type="button">Spec</button>
+  </div>
+
+  <div class="state-switcher" id="state-switcher">
+    <div class="label">Preview state</div>
+    <button data-state-target="collapsed" class="active" type="button">Collapsed pill</button>
+    <button data-state-target="expanded" type="button">Expanded card</button>
+    <button data-state-target="complete" type="button">All complete</button>
+    <button data-state-target="dismissed" type="button">Dismissed</button>
+  </div>
+
+  <main id="live-view" class="relative min-h-screen">
+
+    <div class="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between" data-commentable data-label="Top app chrome (context only — not part of this spec)">
+      <div class="flex items-center gap-3">
+        <div class="w-7 h-7 bg-indigo-600 rounded-lg"></div>
+        <span class="font-semibold text-gray-900">Acme</span>
+      </div>
+      <div class="flex items-center gap-3">
+        <button class="text-sm text-gray-600 hover:text-gray-900" data-commentable data-label="User menu entry point (where Show checklist link lives)">
+          Account ▾
+        </button>
+      </div>
+    </div>
+
+    <div class="max-w-5xl mx-auto px-6 py-10">
+      <h1 class="text-2xl font-bold text-gray-900 mb-1">Welcome to Acme</h1>
+      <p class="text-gray-600 mb-8">Your workspace is empty. Let's get you set up.</p>
+      <div class="grid grid-cols-3 gap-4">
+        <div class="bg-white border border-gray-200 rounded-xl p-6">
+          <div class="text-xs font-semibold text-gray-500 uppercase">Projects</div>
+          <div class="text-3xl font-bold mt-2 text-gray-900">0</div>
+        </div>
+        <div class="bg-white border border-gray-200 rounded-xl p-6">
+          <div class="text-xs font-semibold text-gray-500 uppercase">Tasks</div>
+          <div class="text-3xl font-bold mt-2 text-gray-900">0</div>
+        </div>
+        <div class="bg-white border border-gray-200 rounded-xl p-6">
+          <div class="text-xs font-semibold text-gray-500 uppercase">Members</div>
+          <div class="text-3xl font-bold mt-2 text-gray-900">1</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="state-collapsed" class="state-block" data-commentable data-label="State: Collapsed pill (default for users with incomplete steps)">
+      <button id="pill-btn"
+              class="fixed bottom-6 right-6 w-14 h-14 bg-indigo-600 text-white rounded-full pill-shadow flex items-center justify-center font-bold text-lg hover:bg-indigo-700 transition-all"
+              type="button"
+              data-commentable
+              data-label="Collapsed onboarding pill (badge with remaining count)">
+        <span id="remaining-count">5</span>
+      </button>
+      <div id="pill-tooltip"
+           class="fixed bottom-24 right-6 bg-gray-900 text-white text-xs px-3 py-2 rounded shadow opacity-0 transition-opacity pointer-events-none"
+           data-commentable
+           data-label="Hover tooltip on collapsed pill">
+        5 steps to go
+      </div>
+    </div>
+
+    <div id="state-expanded" class="state-block fixed bottom-6 right-6 w-[360px] bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden hidden"
+         data-commentable data-label="State: Expanded checklist card (360px wide)">
+
+      <header class="px-5 pt-4 pb-3 flex items-start justify-between border-b border-gray-100" data-commentable data-label="Expanded card header (title + remaining count + close)">
+        <div>
+          <h3 class="font-semibold text-gray-900">Get started</h3>
+          <p class="text-xs text-gray-500 mt-0.5"><span id="completion-count">2</span> of 5 complete · ~9 min to finish</p>
+        </div>
+        <button class="text-gray-400 hover:text-gray-600 ml-2" type="button" data-commentable data-label="Card collapse / close button">×</button>
+      </header>
+
+      <ol class="px-2 py-2" data-commentable data-label="Step list — 5 steps in spec-defined order">
+
+        <li class="step-row complete flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 1: Create your first project (shown complete)">
+          <div class="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs flex-shrink-0">✓</div>
+          <div class="flex-1">
+            <div class="text-sm font-medium step-text">Create your first project</div>
+            <div class="text-xs text-gray-500">~2 min</div>
+          </div>
+        </li>
+
+        <li class="step-row complete flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 2: Invite a teammate (shown complete)">
+          <div class="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs flex-shrink-0">✓</div>
+          <div class="flex-1">
+            <div class="text-sm font-medium step-text">Invite a teammate</div>
+            <div class="text-xs text-gray-500">~1 min</div>
+          </div>
+        </li>
+
+        <li class="step-row active flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 3: Import your data (active step — indigo left border)">
+          <div class="w-6 h-6 rounded-full border-2 border-indigo-600 flex-shrink-0"></div>
+          <div class="flex-1">
+            <div class="text-sm font-medium step-text">Import your data</div>
+            <div class="text-xs text-gray-500">~5 min · Next up</div>
+          </div>
+        </li>
+
+        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 4: Customize your workspace (incomplete, dimmed)">
+          <div class="w-6 h-6 rounded-full border-2 border-gray-300 flex-shrink-0"></div>
+          <div class="flex-1">
+            <div class="text-sm font-medium step-text">Customize your workspace</div>
+            <div class="text-xs text-gray-500">~3 min</div>
+          </div>
+        </li>
+
+        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 5: Set up notifications (incomplete, dimmed)">
+          <div class="w-6 h-6 rounded-full border-2 border-gray-300 flex-shrink-0"></div>
+          <div class="flex-1">
+            <div class="text-sm font-medium step-text">Set up notifications</div>
+            <div class="text-xs text-gray-500">~2 min</div>
+          </div>
+        </li>
+
+      </ol>
+
+      <footer class="px-5 py-3 bg-gray-50 border-t border-gray-100 text-xs text-gray-500 flex items-center justify-between" data-commentable data-label="Card footer (poll status + dismiss)">
+        <span>Updates every 30s</span>
+        <button class="text-gray-500 hover:text-gray-700" type="button">Dismiss</button>
+      </footer>
+    </div>
+
+    <div id="state-complete" class="state-block fixed bottom-6 right-6 w-[360px] bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden hidden"
+         data-commentable data-label="State: All complete (celebration + dismiss)">
+      <div id="confetti-container" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+      <div class="px-6 py-8 text-center relative" data-commentable data-label="Celebration body">
+        <div class="flex justify-center mb-3">
+          <div class="w-16 h-16 rounded-full bg-indigo-100 flex items-center justify-center">
+            <svg viewBox="0 0 24 24" class="w-9 h-9 text-indigo-600" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 13l4 4L19 7"/>
+            </svg>
+          </div>
+        </div>
+        <h3 class="text-xl font-bold text-gray-900 mb-1">You're set!</h3>
+        <p class="text-sm text-gray-500 mb-5">All five steps complete. Your workspace is ready.</p>
+        <button class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-5 py-2.5 rounded-lg w-full" type="button" data-commentable data-label="Permanent dismiss button (panel never returns)">
+          Dismiss
+        </button>
+      </div>
+    </div>
+
+    <div id="state-dismissed" class="state-block hidden" data-commentable data-label="State: Dismissed (panel hidden, recoverable via user menu)">
+      <div class="fixed bottom-6 right-6 max-w-xs bg-white border border-gray-200 rounded-lg p-3 shadow text-xs text-gray-600">
+        <em>The pill is hidden. Open the Account menu → "Show checklist" to bring it back.</em>
+      </div>
+    </div>
+
+  </main>
+
+  <aside class="annotation-panel" id="annotation-panel" aria-hidden="true">
+    <button class="absolute top-4 right-4 w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center border-0 cursor-pointer"
+            id="annotation-panel-close" aria-label="Close" type="button">×</button>
+    <div id="annotation-panel-content"></div>
+  </aside>
+
+  <aside class="comments-sidebar" id="comments-sidebar">
+    <h3>General notes</h3>
+    <div class="general-notes-block">
+      <textarea id="general-notes"
+                placeholder="Overall thoughts that don't anchor to a specific element — structural critique, missing surfaces, scope questions."></textarea>
+      <div class="saved-indicator" id="general-notes-saved">Saved</div>
+    </div>
+    <h3>Anchored (<span id="comments-count-inline">0</span>)</h3>
+    <div id="comments-list"></div>
+    <div class="submit-bar">
+      <button id="submit-feedback-btn" type="button" disabled>Submit feedback</button>
+    </div>
+  </aside>
+
+  <div class="modal-backdrop" id="submit-modal">
+    <div class="modal">
+      <h2>Send feedback back to Claude Code</h2>
+      <p class="modal-sub" id="submit-modal-sub">
+        Your comments are bundled below. Copy them and paste back into Claude, or download as
+        <code>feedback.json</code> and drop the file into your conversation. Claude will read it and
+        update the spec, the mockup, or both.
+      </p>
+      <div class="cta-row">
+        <button id="send-feedback-btn" class="primary" type="button" style="display:none">Send to Claude Code</button>
+        <button id="copy-feedback-btn" class="primary" type="button">Copy to clipboard</button>
+        <button id="download-feedback-btn" type="button">Download feedback.json</button>
+        <button id="close-modal-btn" type="button">Cancel</button>
+      </div>
+      <div class="preview" id="feedback-preview"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="submitted-modal">
+    <div class="modal">
+      <h2 style="color:#10b981">✓ Sent to Claude Code</h2>
+      <p class="modal-sub">Your feedback was saved at:</p>
+      <code id="submitted-path" class="block bg-gray-50 rounded p-2 text-xs font-mono break-all mb-4"></code>
+      <p class="modal-sub" style="margin-bottom:8px">Now switch to Claude Code and type one word: <strong>submitted</strong></p>
+      <p class="modal-sub" style="margin-bottom:16px">The skill will read this file and apply your feedback. When the new HTML is written, this page will auto-reload.</p>
+      <div class="cta-row">
+        <button id="submitted-close-btn" class="primary" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">Copied to clipboard</div>
+
+  <section id="spec-view"><div id="spec-rendered"></div></section>
+
+  <script type="text/markdown" id="spec-content">
+# Onboarding Checklist Design
+
+## Background
+
+New users land in our product and immediately hit a blank workspace. Activation drops 38% between sign-up and the first useful action. We need a guided checklist that surfaces the 4-5 things a new user should do in their first session, persists across visits until completed, and rewards completion with a small celebration.
+
+## Surface
+
+A persistent panel anchored to the bottom-right of every authenticated page, collapsed to a small pill by default. Clicking the pill expands it into a checklist card with the steps. Users can dismiss the panel entirely, but it returns after 7 days if any step is still incomplete.
+
+## Steps
+
+The checklist contains exactly these five steps, in this order:
+
+1. **Create your first project** — links to the New Project page. Marked complete when at least one project exists.
+2. **Invite a teammate** — opens the invite modal. Marked complete after the first invite is sent (even if not accepted).
+3. **Import your data** — links to the Import page. Marked complete after the first import finishes successfully.
+4. **Customize your workspace** — links to the Settings page. Marked complete after the user saves any settings change.
+5. **Set up notifications** — links to the Notifications page. Marked complete after the user enables any notification.
+
+Each step displays a one-line description and an estimated time ("~2 min"). Time estimates: 2, 1, 5, 3, 2 minutes.
+
+## States
+
+- **Collapsed pill** — circular badge showing remaining count ("3" if 2 of 5 are done). Hover shows a tooltip "3 steps to go".
+- **Expanded card** — fixed width 360px, shows the full checklist with completed steps struck through and a checkmark.
+- **All complete** — the card transforms into a celebration state with confetti animation, a "You're set!" message, and a "Dismiss" button. After dismiss, the panel never returns.
+- **Dismissed** — panel hidden. A small "Show checklist" link appears in the user menu so it's recoverable.
+
+## Visual
+
+- Card uses our primary brand color for the accent (indigo-600).
+- Completed steps fade to 50% opacity.
+- Active step (the one the user should do next) has a subtle indigo border on the left edge.
+- Confetti uses 6 brand colors over 2 seconds, then settles.
+
+## Behaviors
+
+- The checklist polls the backend every 30 seconds while expanded to pick up progress made in other tabs.
+- Clicking a completed step is a no-op visually but logs an "explored after complete" analytics event.
+- The current step (next incomplete) is highlighted; older incomplete steps below it are dimmed slightly.
+
+## Open Questions
+
+- Should we let admins customize the checklist for their org? Out of scope for v1.
+- Time estimates — these are guesses. Should we measure and update them after launch.
+
+## Out of Scope
+
+- Customization per role.
+- Multi-language support.
+- Mobile-specific layout (assume desktop only for v1).
+  </script>
+
+  <script>
+    const annotations = {
+      1: {
+        title: "Collapsed pill — count badge",
+        spec: "From § States > Collapsed pill: 'circular badge showing remaining count'. Mockup shows 5; would show 3 if 2 of 5 done.",
+        openQuestions: ["Should the badge animate when count decreases?"],
+        decisionsBeyondSpec: ["Pill diameter chosen as 56px — spec doesn't specify. May want larger for accessibility tap target."]
+      },
+      2: {
+        title: "Hover tooltip on pill",
+        spec: "From § States > Collapsed pill: 'Hover shows a tooltip \"3 steps to go\".'",
+        openQuestions: ["Tooltip placement when pill is near viewport edges?"]
+      },
+      3: {
+        title: "Expanded card width",
+        spec: "From § States > Expanded card: 'fixed width 360px'. Implemented literally.",
+        decisionsBeyondSpec: ["Card height grows with content — spec doesn't bound it. May be a problem on small viewports."]
+      },
+      4: {
+        title: "Step list — order is spec-defined",
+        spec: "From § Steps: 'exactly these five steps, in this order'. Reordering would break the spec.",
+        openQuestions: ["What if a user qualifies for a step out of order (e.g., imports data before creating a project)?"]
+      },
+      5: {
+        title: "Completed step styling",
+        spec: "From § Visual: 'Completed steps fade to 50% opacity' + spec implies strikethrough.",
+        decisionsBeyondSpec: ["Strikethrough is implied but not stated. Reading the spec strictly, strikethrough is invented detail."]
+      },
+      6: {
+        title: "Active step (left border)",
+        spec: "From § Visual: 'Active step ... has a subtle indigo border on the left edge.'",
+        openQuestions: []
+      },
+      7: {
+        title: "Dimmed incomplete steps",
+        spec: "From § Behaviors: 'older incomplete steps below it are dimmed slightly.'",
+        openQuestions: ["What if the active step is the last incomplete? Then nothing should be dimmed?"]
+      },
+      8: {
+        title: "Celebration state",
+        spec: "From § States > All complete: '\"You're set!\" message ... confetti ... Dismiss button.'",
+        decisionsBeyondSpec: [
+          "Celebration icon is a checkmark-in-circle (indigo-600 on indigo-100), replacing an earlier emoji per reviewer feedback. Spec doesn't specify an icon — open question whether to standardize.",
+          "Confetti runs on view in this mockup; spec doesn't specify trigger."
+        ]
+      },
+      9: {
+        title: "Permanent dismiss",
+        spec: "From § States > All complete: 'After dismiss, the panel never returns.'",
+        openQuestions: ["Is 'never' truly forever, or only this user's lifetime? What about plan upgrades?"]
+      },
+      10: {
+        title: "Recovery via user menu",
+        spec: "From § States > Dismissed: 'A small \"Show checklist\" link appears in the user menu.'",
+        decisionsBeyondSpec: ["User menu rendered in app chrome for context. Link not shown."]
+      }
+    };
+
+    function el(tag, opts = {}, children = []) {
+      const node = document.createElement(tag);
+      if (opts.className) node.className = opts.className;
+      if (opts.text != null) node.textContent = opts.text;
+      if (opts.attrs) Object.entries(opts.attrs).forEach(([k, v]) => node.setAttribute(k, v));
+      if (opts.style) Object.assign(node.style, opts.style);
+      children.forEach(c => { if (c) node.appendChild(c); });
+      return node;
+    }
+    function $(id) { return document.getElementById(id); }
+
+    const annotationPlacements = [
+      { id: 1, selector: '#pill-btn', position: { top: '-8px', right: '-8px' } },
+      { id: 2, selector: '#pill-tooltip', position: { top: '-8px', right: '-8px' } },
+      { id: 3, selector: '#state-expanded', position: { top: '-10px', left: '-10px' } },
+      { id: 4, selector: '#state-expanded ol', position: { top: '-8px', right: '-8px' } },
+      { id: 5, selector: '#state-expanded .step-row.complete', position: { top: '4px', right: '4px' } },
+      { id: 6, selector: '#state-expanded .step-row.active', position: { top: '4px', right: '4px' } },
+      { id: 7, selector: '#state-expanded .step-row.dimmed', position: { top: '4px', right: '4px' } },
+      { id: 8, selector: '#state-complete', position: { top: '-10px', left: '-10px' } },
+      { id: 9, selector: '#state-complete button', position: { top: '-10px', right: '-10px' } },
+      { id: 10, selector: '#state-dismissed div', position: { top: '-10px', left: '-10px' } }
+    ];
+
+    annotationPlacements.forEach(({ id, selector, position }) => {
+      const target = document.querySelector(selector);
+      if (!target) return;
+      const cs = getComputedStyle(target);
+      if (cs.position === 'static') target.style.position = 'relative';
+      const bubble = el('button', {
+        className: 'annotation',
+        attrs: { type: 'button', 'data-annotation': String(id) },
+        text: String(id),
+        style: position
+      });
+      target.appendChild(bubble);
+    });
+
+    document.querySelectorAll('[data-view-target]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.viewTarget;
+        document.body.dataset.view = target;
+        document.querySelectorAll('[data-view-target]').forEach(b =>
+          b.classList.toggle('active', b.dataset.viewTarget === target)
+        );
+        $('annotation-panel').classList.remove('open');
+        closeOpenCommentPopup();
+      });
+    });
+
+    function showState(state) {
+      document.body.dataset.state = state;
+      document.querySelectorAll('.state-block').forEach(el => el.classList.add('hidden'));
+      const target = $(`state-${state}`);
+      if (target) target.classList.remove('hidden');
+      document.querySelectorAll('[data-state-target]').forEach(btn =>
+        btn.classList.toggle('active', btn.dataset.stateTarget === state)
+      );
+      if (state === 'complete') runConfetti();
+    }
+    document.querySelectorAll('[data-state-target]').forEach(btn => {
+      btn.addEventListener('click', () => showState(btn.dataset.stateTarget));
+    });
+    showState('collapsed');
+
+    $('pill-btn').addEventListener('click', () => {
+      showState(document.body.dataset.state === 'collapsed' ? 'expanded' : 'collapsed');
+    });
+    $('pill-btn').addEventListener('mouseenter', () => $('pill-tooltip').style.opacity = '1');
+    $('pill-btn').addEventListener('mouseleave', () => $('pill-tooltip').style.opacity = '0');
+
+    function renderAnnotationPanel(id, data) {
+      const content = $('annotation-panel-content');
+      content.replaceChildren();
+      content.appendChild(el('div', { className: 'text-xs font-semibold uppercase tracking-wide text-amber-600 mb-2', text: `Annotation ${id}` }));
+      content.appendChild(el('h2', { className: 'text-xl font-semibold text-gray-900 mb-4', text: data.title || '' }));
+      content.appendChild(el('div', { className: 'text-sm text-gray-700 mb-6 leading-relaxed', text: data.spec || '' }));
+      const renderList = (label, items, labelClass) => {
+        if (!items?.length) return;
+        const wrap = el('div', { className: 'mb-6' });
+        wrap.appendChild(el('div', { className: `text-xs font-semibold uppercase tracking-wide ${labelClass} mb-2`, text: label }));
+        const ul = el('ul', { className: 'text-sm text-gray-700 space-y-1 list-disc pl-5' });
+        items.forEach(item => ul.appendChild(el('li', { text: item })));
+        wrap.appendChild(ul);
+        content.appendChild(wrap);
+      };
+      renderList('Open Questions', data.openQuestions, 'text-gray-500');
+      renderList('Decisions Beyond the Spec', data.decisionsBeyondSpec, 'text-amber-600');
+    }
+    document.querySelectorAll('.annotation').forEach(bubble => {
+      bubble.addEventListener('click', e => {
+        e.stopPropagation();
+        const id = bubble.dataset.annotation;
+        const data = annotations[id];
+        if (!data) return;
+        renderAnnotationPanel(id, data);
+        $('annotation-panel').classList.add('open');
+      });
+    });
+    $('annotation-panel-close').addEventListener('click', () => $('annotation-panel').classList.remove('open'));
+
+    const confettiColors = ['#4f46e5', '#f59e0b', '#10b981', '#ef4444', '#3b82f6', '#ec4899'];
+    function runConfetti() {
+      const container = $('confetti-container');
+      if (!container) return;
+      container.replaceChildren();
+      for (let i = 0; i < 40; i++) {
+        const piece = el('div', {
+          className: 'confetti',
+          style: {
+            left: Math.random() * 100 + '%',
+            background: confettiColors[Math.floor(Math.random() * confettiColors.length)],
+            animationDelay: (Math.random() * 0.5) + 's',
+            animationDuration: (1.5 + Math.random() * 1) + 's'
+          }
+        });
+        container.appendChild(piece);
+      }
+    }
+
+    const SPEC_PATH = document.body.dataset.specPath || 'untitled.md';
+    const STORAGE_KEY = `interactive-spec-comments::${SPEC_PATH}`;
+    const NOTES_KEY = `interactive-spec-general-notes::${SPEC_PATH}`;
+    let comments = loadComments();
+    let generalNotes = loadGeneralNotes();
+
+    function loadGeneralNotes() {
+      try { return localStorage.getItem(NOTES_KEY) || ''; }
+      catch (_) { return ''; }
+    }
+    function saveGeneralNotes(text) {
+      try { localStorage.setItem(NOTES_KEY, text); } catch (_) {}
+    }
+
+    function loadComments() {
+      try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : []; }
+      catch (_) { return []; }
+    }
+    function saveComments() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(comments)); } catch (_) {}
+    }
+    function selectorFor(elt) {
+      const all = Array.from(document.querySelectorAll('[data-commentable]'));
+      const idx = all.indexOf(elt);
+      return idx >= 0 ? `[data-commentable]:nth-of-type-among-commentables(${idx})` : '';
+    }
+    function resolveSelector(selector) {
+      const m = selector.match(/^\[data-commentable\]:nth-of-type-among-commentables\((\d+)\)$/);
+      if (!m) return null;
+      const all = document.querySelectorAll('[data-commentable]');
+      return all[parseInt(m[1], 10)] || null;
+    }
+
+    document.querySelectorAll('[data-commentable]').forEach(elt => {
+      const cs = getComputedStyle(elt);
+      if (cs.position === 'static') elt.style.position = 'relative';
+      const btn = el('button', {
+        className: 'comment-add-btn',
+        attrs: { type: 'button', 'aria-label': 'Add comment' },
+        text: '+'
+      });
+      btn.addEventListener('click', e => { e.stopPropagation(); openCommentPopup(elt); });
+      elt.appendChild(btn);
+    });
+
+    let openPopup = null;
+    function closeOpenCommentPopup() { if (openPopup) { openPopup.remove(); openPopup = null; } }
+
+    function openCommentPopup(elt) {
+      closeOpenCommentPopup();
+      const selector = selectorFor(elt);
+      const existing = comments.find(c => c.anchor.selector === selector);
+      const label = elt.dataset.label || elt.tagName.toLowerCase();
+
+      const popup = el('div', { className: 'comment-popup' });
+      popup.appendChild(el('div', { className: 'label', text: label }));
+      const textarea = el('textarea', { attrs: { placeholder: 'What is the issue with this element? Be specific.' } });
+      if (existing) textarea.value = existing.text;
+      popup.appendChild(textarea);
+
+      const actions = el('div', { className: 'actions' });
+      const deleteBtn = el('button', { className: 'btn-delete', text: 'Delete', attrs: { type: 'button' } });
+      const cancelBtn = el('button', { className: 'btn-cancel', text: 'Cancel', attrs: { type: 'button' } });
+      const saveBtn = el('button', { className: 'btn-save', text: 'Save', attrs: { type: 'button' } });
+      actions.appendChild(deleteBtn); actions.appendChild(cancelBtn); actions.appendChild(saveBtn);
+      popup.appendChild(actions);
+
+      const rect = elt.getBoundingClientRect();
+      popup.style.top = `${window.scrollY + rect.bottom + 8}px`;
+      popup.style.left = `${Math.max(8, window.scrollX + rect.left)}px`;
+
+      document.body.appendChild(popup);
+      openPopup = popup;
+      textarea.focus();
+
+      saveBtn.addEventListener('click', () => {
+        const text = textarea.value.trim();
+        if (!text) { closeOpenCommentPopup(); return; }
+        if (existing) {
+          existing.text = text; existing.updated_at = new Date().toISOString();
+        } else {
+          comments.push({
+            id: 'c' + Math.random().toString(36).slice(2, 9),
+            anchor: { selector, label },
+            text, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+          });
+        }
+        saveComments(); elt.classList.add('has-comment');
+        renderCommentsSidebar(); updateCommentCount(); closeOpenCommentPopup();
+      });
+      cancelBtn.addEventListener('click', closeOpenCommentPopup);
+      deleteBtn.addEventListener('click', () => {
+        if (existing) {
+          comments = comments.filter(c => c.id !== existing.id);
+          saveComments(); elt.classList.remove('has-comment');
+          renderCommentsSidebar(); updateCommentCount();
+        }
+        closeOpenCommentPopup();
+      });
+    }
+    document.addEventListener('click', e => {
+      if (openPopup && !openPopup.contains(e.target) && !e.target.classList.contains('comment-add-btn')) {
+        closeOpenCommentPopup();
+      }
+    });
+
+    comments.forEach(c => {
+      const elt = resolveSelector(c.anchor.selector);
+      if (elt) elt.classList.add('has-comment');
+    });
+
+    function renderCommentsSidebar() {
+      const list = $('comments-list');
+      list.replaceChildren();
+      if (comments.length === 0) {
+        list.appendChild(el('div', { className: 'empty', text: 'No comments yet. Hover an element and click "+" to comment.' }));
+      } else {
+        comments.forEach(c => {
+          const item = el('div', { className: 'comment-item' });
+          item.appendChild(el('div', { className: 'anchor-label', text: c.anchor.label }));
+          item.appendChild(el('div', { className: 'body', text: c.text }));
+          item.addEventListener('click', () => {
+            const elt = resolveSelector(c.anchor.selector);
+            if (elt) { elt.scrollIntoView({ behavior: 'smooth', block: 'center' }); openCommentPopup(elt); }
+          });
+          list.appendChild(item);
+        });
+      }
+      $('comments-count-inline').textContent = String(comments.length);
+      updateSubmitEnabled();
+    }
+    function updateSubmitEnabled() {
+      const hasGeneral = ($('general-notes')?.value || generalNotes).trim().length > 0;
+      $('submit-feedback-btn').disabled = comments.length === 0 && !hasGeneral;
+    }
+    function updateCommentCount() {
+      const counter = $('comment-count');
+      counter.textContent = String(comments.length);
+      counter.style.display = comments.length > 0 ? 'inline-block' : 'none';
+    }
+    renderCommentsSidebar(); updateCommentCount();
+
+    // General notes — auto-persist on input
+    (function initGeneralNotes() {
+      const textarea = $('general-notes');
+      const indicator = $('general-notes-saved');
+      textarea.value = generalNotes;
+      let debounce;
+      textarea.addEventListener('input', () => {
+        generalNotes = textarea.value;
+        updateSubmitEnabled();
+        clearTimeout(debounce);
+        debounce = setTimeout(() => {
+          saveGeneralNotes(generalNotes);
+          indicator.classList.add('show');
+          setTimeout(() => indicator.classList.remove('show'), 1200);
+        }, 350);
+      });
+      updateSubmitEnabled();
+    })();
+
+    function buildFeedbackPayload() {
+      const session = {
+        spec_path: SPEC_PATH,
+        spec_title: document.body.dataset.specTitle || '',
+        html_path: location.pathname,
+        submitted_at: new Date().toISOString(),
+        comment_count: comments.length,
+        comments: comments.map(c => ({
+          anchor_label: c.anchor.label,
+          anchor_selector: c.anchor.selector,
+          text: c.text,
+          created_at: c.created_at,
+          updated_at: c.updated_at
+        }))
+      };
+      const notes = (generalNotes || '').trim();
+      if (notes) session.general_notes = notes;
+      return { feedback_session: session };
+    }
+    function buildClipboardPrompt(payload) {
+      return [
+        'I reviewed the interactive spec and have feedback. Please use the interactive-spec skill in "consuming feedback" mode to apply these comments — update the spec markdown and/or the HTML mockup as appropriate, then explain what you changed.',
+        '',
+        `Spec: ${payload.feedback_session.spec_path}`,
+        `Comments: ${payload.feedback_session.comment_count}`,
+        '',
+        '```json',
+        JSON.stringify(payload, null, 2),
+        '```'
+      ].join('\n');
+    }
+    $('submit-feedback-btn').addEventListener('click', () => {
+      const payload = buildFeedbackPayload();
+      $('feedback-preview').textContent = buildClipboardPrompt(payload);
+      $('submit-modal').classList.add('open');
+    });
+    $('close-modal-btn').addEventListener('click', () => $('submit-modal').classList.remove('open'));
+    function showToast(msg) {
+      const toast = $('toast');
+      toast.textContent = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 1800);
+    }
+    $('copy-feedback-btn').addEventListener('click', async () => {
+      const text = $('feedback-preview').textContent;
+      try { await navigator.clipboard.writeText(text); showToast('Copied — paste back into Claude Code'); }
+      catch (_) {
+        const range = document.createRange(); range.selectNodeContents($('feedback-preview'));
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        showToast('Selected — press Cmd/Ctrl+C to copy');
+      }
+    });
+    $('download-feedback-btn').addEventListener('click', () => {
+      const payload = buildFeedbackPayload();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const base = SPEC_PATH.split('/').pop().replace(/\.md$/, '');
+      a.download = `${base}-feedback.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Downloaded — drop the JSON into Claude Code');
+    });
+
+    // ===== Optional server features (livereload + direct submit) =====
+    // Active only when this page is served by interactive-spec's serve.sh (over http://).
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      try {
+        const es = new EventSource('/livereload');
+        es.addEventListener('message', e => {
+          if (typeof e.data === 'string' && e.data.startsWith('reload')) location.reload();
+        });
+      } catch (_) {}
+
+      const sendBtn = $('send-feedback-btn');
+      if (sendBtn) {
+        sendBtn.style.display = 'inline-block';
+        sendBtn.addEventListener('click', async () => {
+          const payload = buildFeedbackPayload();
+          try {
+            const r = await fetch('/submit-feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const result = await r.json();
+            $('submit-modal').classList.remove('open');
+            $('submitted-path').textContent = result.saved || '~/.claude/interactive-spec-feedback/';
+            $('submitted-modal').classList.add('open');
+          } catch (err) {
+            showToast('Send failed — use Copy or Download');
+          }
+        });
+        const sub = $('submit-modal-sub');
+        if (sub) sub.textContent = 'Click "Send to Claude Code" to push your feedback to Claude directly — then type "submitted" in Claude Code to apply it. Copy/Download still work as fallbacks.';
+      }
+      const submittedClose = $('submitted-close-btn');
+      if (submittedClose) submittedClose.addEventListener('click', () => $('submitted-modal').classList.remove('open'));
+    }
+
+    // Render spec markdown safely via DOMParser (no innerHTML on a string).
+    const specMarkdown = $('spec-content').textContent;
+    const renderedHtml = marked.parse(specMarkdown);
+    const cleanHtml = DOMPurify.sanitize(renderedHtml);
+    const parsed = new DOMParser().parseFromString(cleanHtml, 'text/html');
+    const target = $('spec-rendered');
+    target.replaceChildren(...Array.from(parsed.body.childNodes));
+  </script>
+</body>
+</html>

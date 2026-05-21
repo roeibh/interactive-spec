@@ -1,0 +1,26 @@
+{
+  "skill_name": "interactive-spec",
+  "evals": [
+    {
+      "id": 0,
+      "name": "ui-spec-onboarding-checklist",
+      "prompt": "I just finished brainstorming and the spec is committed at evals/sample-specs/2026-05-21-onboarding-checklist-design.md. Before I write any code, I want to actually see what this onboarding checklist will feel like. Turn the spec into an interactive HTML I can click through.",
+      "expected_output": "A self-contained .html file next to the spec that renders the onboarding checklist as a clickable mockup: collapsed pill, expanded card with all 5 steps, completed/active/dimmed states, and a celebration end state. Three-view toggle works (Live / Annotated / Spec). Spec markdown embedded inline.",
+      "files": ["evals/sample-specs/2026-05-21-onboarding-checklist-design.md"]
+    },
+    {
+      "id": 1,
+      "name": "backend-spec-webhook-pipeline",
+      "prompt": "We have a spec for our new webhook delivery service at evals/sample-specs/2026-05-21-webhook-delivery-service-design.md. There's no UI for this — it's a backend pipeline. Can you build me an interactive visualization of it so I can validate the retry behavior and failure modes before we implement?",
+      "expected_output": "A self-contained .html that visualizes the webhook pipeline as a concept diagram: data flow through the 7 pipeline stages, an interactive request/response panel for the publish endpoint, a state-machine view of WebhookDelivery statuses, and a way to simulate failures and watch retries fire. Three-view toggle works. Spec markdown embedded.",
+      "files": ["evals/sample-specs/2026-05-21-webhook-delivery-service-design.md"]
+    },
+    {
+      "id": 2,
+      "name": "mixed-spec-feature-flags",
+      "prompt": "evals/sample-specs/2026-05-21-feature-flags-design.md — this one's got both an admin UI and a backend sync pipeline. Make it concrete for me so I can validate before implementation.",
+      "expected_output": "A self-contained .html that covers BOTH surfaces: a clickable admin flag list + detail page with rule editor and live-test panel (UI mode), AND a concept visualization of the sync pipeline pushing snapshots to services (concept mode). Tabbed layout or composed views. Three-view toggle works. Spec markdown embedded.",
+      "files": ["evals/sample-specs/2026-05-21-feature-flags-design.md"]
+    }
+  ]
+}
