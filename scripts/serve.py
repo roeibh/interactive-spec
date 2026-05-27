@@ -95,18 +95,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 127.0.0.1:<port> and write attacker-shaped feedback that Claude later consumes.
         origin = self.headers.get("Origin", "")
         if origin not in _allowed_origins():
-            self._send_error_json(
-                HTTPStatus.FORBIDDEN,
-                "Origin not allowed. /submit-feedback only accepts same-origin requests "
-                f"from one of {sorted(_allowed_origins())}.",
-            )
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Origin not allowed; must be same-origin")
             return
 
-        # Cap the body to prevent local OOM via a fake Content-Length.
+        # Require Content-Length. Without it we'd silently accept a no-body request and
+        # write a feedback file with slug="feedback" / spec_path="unknown", which is
+        # confusing on disk and useful only to attackers / fuzzers.
+        cl_raw = self.headers.get("Content-Length")
+        if cl_raw is None:
+            self._send_error_json(HTTPStatus.LENGTH_REQUIRED, "Content-Length is required")
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            length = int(cl_raw)
         except ValueError:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
+            return
+        if length <= 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Empty body not allowed")
             return
         if length > MAX_BODY_BYTES:
             self._send_error_json(
@@ -117,7 +122,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # Read + parse JSON.
         try:
-            body = self.rfile.read(length).decode("utf-8") if length else "{}"
+            body = self.rfile.read(length).decode("utf-8")
         except (ConnectionError, UnicodeDecodeError) as exc:
             self._send_error_json(HTTPStatus.BAD_REQUEST, f"Could not read body: {exc.__class__.__name__}")
             return
@@ -132,7 +137,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Payload must be a JSON object")
             return
 
-        session = payload.get("feedback_session", {}) if isinstance(payload.get("feedback_session"), dict) else {}
+        raw_session = payload.get("feedback_session")
+        session = raw_session if isinstance(raw_session, dict) else {}
         spec_path = str(session.get("spec_path", "unknown"))
         slug = Path(spec_path).stem or "feedback"
         timestamp = int(time.time())
@@ -212,11 +218,18 @@ def broadcast_reload(changed_path: Path) -> None:
             pass
 
 
-def file_watcher(root: Path) -> None:
-    """Poll the served directory for .html mtime changes. Push reload events on change."""
+def file_watcher(root: Path, stop_event: threading.Event | None = None) -> None:
+    """Poll the served directory for .html mtime changes. Push reload events on change.
+
+    If ``stop_event`` is provided, the loop exits cleanly when it's set — used by tests
+    to avoid daemon-thread leakage past the test boundary. In production main() runs
+    the watcher with no stop_event (loops until the process exits).
+    """
     global _first_sweep_done
     consecutive_errors = 0
     while True:
+        if stop_event is not None and stop_event.is_set():
+            return
         time.sleep(0.5)
         try:
             current: dict[Path, float] = {}
@@ -244,11 +257,16 @@ def file_watcher(root: Path) -> None:
             consecutive_errors = 0
         except (OSError, ValueError) as exc:
             # Transient FS errors are recoverable. Anything else (programming bugs:
-            # AttributeError, TypeError, etc.) propagates and kills the thread loudly.
+            # AttributeError, TypeError, etc.) propagates — but since the thread is a
+            # daemon, it dies silently from main()'s POV. Bail after 10 consecutive
+            # errors with a FATAL log so the user has a signal that livereload stopped.
             consecutive_errors += 1
             sys.stderr.write(f"[serve] watcher error ({consecutive_errors}): {exc}\n")
             if consecutive_errors >= 10:
-                sys.stderr.write("[serve] watcher giving up after 10 consecutive errors\n")
+                sys.stderr.write(
+                    "[serve] FATAL: watcher giving up after 10 consecutive errors — "
+                    "livereload is now dead for this server session\n"
+                )
                 return
 
 

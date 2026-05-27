@@ -92,9 +92,11 @@ The HTML must be self-contained and openable from `file://` (with internet for t
 
 ```html
 <script type="application/json" id="spec-content">
-"# Your spec title\n\n## Background\n\nThe spec content with any `</script>` inside\nstays safe because JSON escapes it as `<\/script>` automatically."
+"# Your spec title\n\n## Background\n\nThe spec content with any `<\/script>` inside\nstays safe because the leading `<\/` is escaped at emit time."
 </script>
 ```
+
+> **Important:** even inside a JSON string, the literal byte sequence `</script>` will be tokenized by the HTML parser and close the surrounding `<script>` tag. JSON-encoding the *content* doesn't help here — you must additionally escape any `</` sequence as `<\/` before emitting. The example above shows the escaped form. The runtime parses it back via `JSON.parse(textContent)` and the `\/` is interpreted as a normal `/` in the resulting string.
 
 The runtime does `JSON.parse(textContent)` to recover the original markdown string. This protects against the otherwise-fatal case of a `</script>` substring in the spec body (web-tech specs love these in code samples) terminating the script tag at parse time and breaking the Spec view.
 
@@ -150,7 +152,7 @@ When the user returns with feedback (pasted JSON or a dropped `*-feedback.json` 
     "comments": [
       {
         "anchor_label": "Onboarding pill (collapsed)",
-        "anchor_selector": "[data-commentable]:nth-of-type-among-commentables(0)",
+        "anchor_selector": "[data-commentable]:label=Onboarding%20pill%20(collapsed)::idx=0",
         "text": "Pill should be 56px not 40px — hard to tap on mobile.",
         "created_at": "...",
         "updated_at": "..."

@@ -1,5 +1,6 @@
 {
   "_note": "Canonical sample prompts used to test the interactive-spec skill. NOT an automated eval harness — `expected_output` is a human-readable rubric, not an assertion. To wire to a harness, treat each `expected_output` as a checklist a grader applies against the produced .html file.",
+  "_rubric_scope": "The `embedded as JSON inside <script type=\"application/json\">` requirement in expected_output applies to NEWLY-GENERATED outputs. Pre-existing bundled sample HTMLs in evals/sample-specs/ predate that requirement and may still use <script type=\"text/markdown\">; the runtime base-template.html has a back-compat fallback that handles both formats, so the older samples still render correctly. Regenerate with the new template when a sample needs an update.",
   "skill_name": "interactive-spec",
   "evals": [
     {

@@ -688,9 +688,8 @@
     }
 
     function updateSubmitEnabled() {
-      const liveValue = $('general-notes')?.value;
-      const hasGeneral = (liveValue != null ? liveValue : generalNotes).trim().length > 0;
-      $('submit-feedback-btn').disabled = comments.length === 0 && !hasGeneral;
+      // `generalNotes` is kept in sync by the input handler; trust it instead of double-reading the DOM.
+      $('submit-feedback-btn').disabled = comments.length === 0 && generalNotes.trim().length === 0;
     }
 
     function updateCommentCount() {
@@ -819,9 +818,16 @@
 
     // ------ Optional server features (livereload + direct submit) ------
     // These activate only when the page is served by interactive-spec's serve.sh script
-    // (i.e., over http:// — not when opened directly from file://). The bare HTML stays
-    // a self-contained artifact; the server is purely additive.
-    if (location.protocol === 'http:' || location.protocol === 'https:') {
+    // (i.e., over http://localhost — not when opened directly from file://). The bare
+    // HTML stays a self-contained artifact; the server is purely additive.
+    // We gate on http: only because serve.py listens on plain HTTP. If a user hits
+    // https://localhost:<port>/... (e.g., via HSTS from another app), livereload
+    // would just fail repeatedly — skip in that case.
+    if (location.protocol === 'http:') {
+      // Track a single deferred-reload interval so repeated SSE reload events while a
+      // comment popup is open don't stack multiple setIntervals that all fire after the popup closes.
+      let deferredReloadInterval = null;
+
       // Livereload — refresh the page when the HTML changes on disk.
       // Adds an error-handler so a non-livereload 404 endpoint doesn't infinite-reconnect.
       // Before reloading, flushes any debounced general-notes save (avoids data loss in
@@ -839,15 +845,18 @@
         });
         es.addEventListener('message', e => {
           if (typeof e.data !== 'string' || !e.data.startsWith('reload')) return;
-          // Flush any pending debounced save synchronously.
-          if (typeof flushDebouncedGeneralNotes === 'function') flushDebouncedGeneralNotes();
+          // Flush any pending debounced save synchronously. (flushDebouncedGeneralNotes
+          // is always a function — see initGeneralNotes — so no typeof check needed.)
+          flushDebouncedGeneralNotes();
           // If a popup is open, the dev is mid-typing — defer reload until they close it.
           if (openPopup) {
+            if (deferredReloadInterval !== null) return; // already deferring; don't stack
             console.info('[interactive-spec] livereload deferred: comment popup is open');
             showToast?.('Update pending — close the comment popup to refresh');
-            const onClose = setInterval(() => {
+            deferredReloadInterval = setInterval(() => {
               if (!openPopup) {
-                clearInterval(onClose);
+                clearInterval(deferredReloadInterval);
+                deferredReloadInterval = null;
                 location.reload();
               }
             }, 250);
@@ -855,7 +864,9 @@
           }
           location.reload();
         });
-      } catch (_) { /* no-op — EventSource constructor itself failed */ }
+      } catch (e) {
+        console.warn('[interactive-spec] EventSource constructor failed — livereload disabled:', e);
+      }
 
       // Direct submit — show the "Send to Claude Code" button in the modal
       const sendBtn = $('send-feedback-btn');

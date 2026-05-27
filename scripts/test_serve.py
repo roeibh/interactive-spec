@@ -175,7 +175,7 @@ class ServeTests(unittest.TestCase):
 
     # ---------- file_watcher — detects mtime changes after first sweep ----------
     def test_file_watcher_detects_mtime_changes(self):
-        # Reset watcher state
+        # Reset watcher state for isolation
         with serve._watched_lock:
             serve._watched.clear()
         serve._first_sweep_done = False
@@ -186,33 +186,106 @@ class ServeTests(unittest.TestCase):
             f = root / "page.html"
             f.write_text("<p>hello</p>")
 
-            broadcasts = []
+            broadcasts: list = []
             original_broadcast = serve.broadcast_reload
             serve.broadcast_reload = lambda path: broadcasts.append(path)
+            stop_event = threading.Event()
+            t = threading.Thread(
+                target=serve.file_watcher,
+                args=(root,),
+                kwargs={"stop_event": stop_event},
+                daemon=True,
+            )
             try:
-                # Run watcher in a thread, give it a few cycles, then mutate
-                stop = threading.Event()
-
-                def watcher():
-                    try:
-                        serve.file_watcher(root)
-                    except SystemExit:
-                        pass
-
-                t = threading.Thread(target=watcher, daemon=True)
                 t.start()
                 time.sleep(1.0)  # let it complete first sweep
-                # Modify the file's mtime by writing again
-                os.utime(f, (time.time() + 5, time.time() + 5))
+                # Modify the file's mtime by 5s into the future so the change is detectable
+                # regardless of FS mtime resolution.
+                future = time.time() + 5
+                os.utime(f, (future, future))
                 time.sleep(1.0)  # let it detect
-                stop.set()
             finally:
+                stop_event.set()
+                t.join(timeout=2.0)
                 serve.broadcast_reload = original_broadcast
 
+            self.assertFalse(t.is_alive(), "file_watcher should have exited after stop_event")
             self.assertTrue(
                 any(p.name == "page.html" for p in broadcasts),
                 f"file_watcher should have broadcast a change; got {broadcasts}",
             )
+
+    # ---------- SSE per-client write lock — concurrent broadcast doesn't interleave ----------
+    def test_sse_clients_use_per_client_lock(self):
+        """
+        Iter 1 introduced a per-client write lock so broadcast_reload and SSE keepalives
+        can't interleave bytes on the same wfile. This test asserts the data structure
+        invariant: every registered SSE client is a (wfile, threading.Lock) tuple, and
+        broadcast_reload acquires that lock before writing.
+
+        Regression check: a refactor that drops the lock (or swaps it for a single global
+        lock) would change the tuple shape or skip the lock acquisition — and this test
+        catches that without needing to drive real concurrent socket traffic.
+        """
+        # Build a fake client entry manually
+        recorded_writes: list = []
+        write_lock_acquired = threading.Event()
+
+        class FakeWFile:
+            def write(self, data):
+                # If the lock isn't held when this is called, the test will FAIL because
+                # we wrap the assertion in a Lock.acquire() in the test thread.
+                recorded_writes.append(data)
+            def flush(self):
+                pass
+
+        wfile = FakeWFile()
+        client_lock = threading.Lock()
+
+        # Add to _sse_clients and broadcast
+        with serve._sse_clients_lock:
+            serve._sse_clients.append((wfile, client_lock))
+        try:
+            # Verify shape: each entry is a 2-tuple where [1] is a Lock-like object
+            with serve._sse_clients_lock:
+                for entry in serve._sse_clients:
+                    self.assertEqual(len(entry), 2, "SSE client entry should be (wfile, lock)")
+                    self.assertTrue(
+                        hasattr(entry[1], "acquire") and hasattr(entry[1], "release"),
+                        "Second element of SSE client entry should be a Lock",
+                    )
+
+            # Broadcast should acquire the per-client lock during write. We verify by
+            # holding the lock from another thread and confirming broadcast_reload blocks
+            # on it (= the write didn't happen until we released).
+            from pathlib import Path as P
+            client_lock.acquire()
+            broadcasts_started = threading.Event()
+            broadcast_done = threading.Event()
+
+            def do_broadcast():
+                broadcasts_started.set()
+                serve.broadcast_reload(P("ignored.html"))
+                broadcast_done.set()
+
+            t = threading.Thread(target=do_broadcast, daemon=True)
+            t.start()
+            broadcasts_started.wait(timeout=1.0)
+            # The broadcast should be blocked waiting on client_lock — no writes yet.
+            time.sleep(0.1)
+            self.assertEqual(
+                len(recorded_writes), 0,
+                "broadcast_reload should be blocked on client_lock — but it wrote anyway",
+            )
+            # Release the lock; broadcast can now complete.
+            client_lock.release()
+            self.assertTrue(broadcast_done.wait(timeout=1.0), "broadcast_reload did not complete")
+            self.assertEqual(len(recorded_writes), 1, "exactly one write expected after lock release")
+        finally:
+            with serve._sse_clients_lock:
+                serve._sse_clients[:] = [
+                    e for e in serve._sse_clients if e[0] is not wfile
+                ]
 
 
 if __name__ == "__main__":
