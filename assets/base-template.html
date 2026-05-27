@@ -102,6 +102,23 @@
     body[data-view="comment"] [data-commentable].has-comment > .comment-add-btn {
       background: #f59e0b;
     }
+    /* Each commentable needs `position: relative` for its `+` button to anchor.
+       Done in CSS so we don't mutate authors' inline styles destructively. */
+    [data-commentable] { position: relative; }
+    /* Nested commentables: put the child's `+` at top-left so it doesn't stack
+       on top of the parent's top-right `+` when both are visible on hover. */
+    [data-commentable] [data-commentable] > .comment-add-btn {
+      right: auto; left: -10px;
+    }
+    /* Orphaned comments — selector miss on regeneration. Visually distinct so the
+       dev knows the anchor was lost; click still tries to scroll to a best-effort
+       position but doesn't silently no-op. */
+    .comment-item.orphan {
+      border-color: #fca5a5; background: #fef2f2;
+    }
+    .comment-item.orphan .anchor-label::before {
+      content: "⚠ anchor not found · "; color: #b91c1c; font-weight: 700;
+    }
 
     /* Comment popup anchored to element */
     .comment-popup {
@@ -341,9 +358,15 @@
     <div id="spec-rendered"></div>
   </section>
 
-  <!-- The full spec markdown, embedded so the artifact is self-contained -->
-  <script type="text/markdown" id="spec-content">
-<!-- TODO: paste the FULL spec markdown here. Do NOT link to it externally. -->
+  <!-- The full spec markdown, embedded so the artifact is self-contained.
+       Stored as a JSON string so any `</script>` inside the markdown body
+       (web-tech specs love these) is escaped at emit time as `<\/script>`
+       and doesn't terminate this script tag at parse time. -->
+  <script type="application/json" id="spec-content">
+<!-- TODO: paste the FULL spec markdown here, JSON-encoded as a single string.
+     i.e. write: "your markdown here\nwith newlines as \\n and quotes \"escaped\""
+     The runtime does `JSON.parse(textContent)` to recover the original string. -->
+""
   </script>
 
   <!-- ============================================ -->
@@ -439,9 +462,14 @@
     });
 
     // ------ comment mode ------
+    // STORAGE_KEY scopes localStorage entries by BOTH spec_path AND the served URL path.
+    // Without the URL component, the same spec_path served from different dirs on the
+    // same port would collide; with it, comments stay scoped to the artifact you're
+    // currently viewing.
     const SPEC_PATH = document.body.dataset.specPath || 'untitled.md';
-    const STORAGE_KEY = `interactive-spec-comments::${SPEC_PATH}`;
-    const NOTES_KEY = `interactive-spec-general-notes::${SPEC_PATH}`;
+    const SCOPE = `${SPEC_PATH}::${location.pathname}`;
+    const STORAGE_KEY = `interactive-spec-comments::${SCOPE}`;
+    const NOTES_KEY = `interactive-spec-general-notes::${SCOPE}`;
 
     // Comment shape: { id, anchor: { selector, label }, text, created_at, updated_at }
     let comments = loadComments();
@@ -451,41 +479,85 @@
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         return raw ? JSON.parse(raw) : [];
-      } catch (_) { return []; }
+      } catch (e) {
+        console.warn('[interactive-spec] loadComments failed — starting fresh:', e);
+        return [];
+      }
     }
     function saveComments() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(comments)); } catch (_) {}
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(comments)); }
+      catch (e) {
+        console.warn('[interactive-spec] saveComments failed (quota?) — comments will not persist this session:', e);
+        showToast?.('Could not save comments locally (quota?)');
+      }
     }
     function loadGeneralNotes() {
       try { return localStorage.getItem(NOTES_KEY) || ''; }
-      catch (_) { return ''; }
+      catch (e) {
+        console.warn('[interactive-spec] loadGeneralNotes failed:', e);
+        return '';
+      }
     }
     function saveGeneralNotes(text) {
-      try { localStorage.setItem(NOTES_KEY, text); } catch (_) {}
+      try { localStorage.setItem(NOTES_KEY, text); }
+      catch (e) {
+        console.warn('[interactive-spec] saveGeneralNotes failed (quota?):', e);
+      }
     }
 
-    // Generate a stable CSS selector for an element. Prefers data-commentable index;
-    // falls back to a structural path.
+    // selectorFor / resolveSelector — anchor comments to elements stably across regeneration.
+    //
+    // Selector format: "[data-commentable]:label=<urlencoded label>::idx=<n>"
+    //   - label is the primary identifier (data-label on the element). It survives DOM
+    //     reordering and insertion of new commentables before this one.
+    //   - idx is a positional fallback for when the label is missing or duplicated.
+    //
+    // resolveSelector tries the label first; if exactly one element matches, that's the
+    // anchor. If 0 or >1 match, it falls back to the index and warns. Comments whose
+    // resolved element's label doesn't match the stored label are flagged as orphaned in
+    // the sidebar so the dev can see anchor drift.
     function selectorFor(elt) {
       const commentables = Array.from(document.querySelectorAll('[data-commentable]'));
       const idx = commentables.indexOf(elt);
-      if (idx >= 0) return `[data-commentable]:nth-of-type-among-commentables(${idx})`;
-      return ''; // shouldn't happen — we only attach to commentables
+      const label = elt.dataset.label || '';
+      return `[data-commentable]:label=${encodeURIComponent(label)}::idx=${idx}`;
     }
-    // Custom resolver because :nth-of-type-among-commentables isn't real CSS.
     function resolveSelector(selector) {
-      const m = selector.match(/^\[data-commentable\]:nth-of-type-among-commentables\((\d+)\)$/);
-      if (!m) return null;
-      const idx = parseInt(m[1], 10);
-      const commentables = document.querySelectorAll('[data-commentable]');
-      return commentables[idx] || null;
+      // Try label-first match.
+      const m = selector.match(/^\[data-commentable\]:label=([^:]*)::idx=(\d+)$/);
+      if (!m) {
+        // Back-compat: support the previous "nth-of-type-among-commentables(N)" format.
+        const legacy = selector.match(/^\[data-commentable\]:nth-of-type-among-commentables\((\d+)\)$/);
+        if (legacy) {
+          const all = document.querySelectorAll('[data-commentable]');
+          return all[parseInt(legacy[1], 10)] || null;
+        }
+        return null;
+      }
+      const label = decodeURIComponent(m[1]);
+      const idx = parseInt(m[2], 10);
+      const all = Array.from(document.querySelectorAll('[data-commentable]'));
+      if (label) {
+        const byLabel = all.filter(e => (e.dataset.label || '') === label);
+        if (byLabel.length === 1) return byLabel[0];
+        if (byLabel.length > 1) {
+          console.warn(`[interactive-spec] multiple commentables share label "${label}" — falling back to index`);
+        }
+      }
+      return all[idx] || null;
+    }
+    // Return true iff a resolved element's label still matches the stored anchor label —
+    // used by the sidebar to flag orphans (anchor drift).
+    function isAnchorIntact(comment) {
+      const elt = resolveSelector(comment.anchor.selector);
+      if (!elt) return false;
+      const got = elt.dataset.label || '';
+      return got === (comment.anchor.label || '');
     }
 
-    // Attach + button to each commentable
+    // Attach + button to each commentable. Position-relative is set in CSS, so we
+    // don't mutate authors' inline styles.
     document.querySelectorAll('[data-commentable]').forEach(elt => {
-      // Ensure positioning context for absolute children
-      const cs = getComputedStyle(elt);
-      if (cs.position === 'static') elt.style.position = 'relative';
       const btn = el('button', {
         className: 'comment-add-btn',
         attrs: { type: 'button', 'aria-label': 'Add comment' },
@@ -579,10 +651,12 @@
       }
     });
 
-    // Restore visual state on load
+    // Restore visual state on load. Orphans (selector miss or label drift) stay in
+    // the comments[] array — they're still meaningful feedback the user wrote — but
+    // get no `.has-comment` outline and are flagged in the sidebar.
     comments.forEach(c => {
       const elt = resolveSelector(c.anchor.selector);
-      if (elt) elt.classList.add('has-comment');
+      if (elt && isAnchorIntact(c)) elt.classList.add('has-comment');
     });
 
     function renderCommentsSidebar() {
@@ -591,11 +665,12 @@
       if (comments.length === 0) {
         list.appendChild(el('div', {
           className: 'empty',
-          text: 'No comments yet. Hover an element and click “+” to comment.'
+          text: 'No comments yet. Hover an element and click "+" to comment.'
         }));
       } else {
         comments.forEach(c => {
-          const item = el('div', { className: 'comment-item' });
+          const orphaned = !isAnchorIntact(c);
+          const item = el('div', { className: 'comment-item' + (orphaned ? ' orphan' : '') });
           item.appendChild(el('div', { className: 'anchor-label', text: c.anchor.label }));
           item.appendChild(el('div', { className: 'body', text: c.text }));
           item.addEventListener('click', () => {
@@ -627,22 +702,35 @@
     renderCommentsSidebar();
     updateCommentCount();
 
-    // General notes — auto-persist on input
+    // General notes — auto-persist on input (350ms debounce).
+    // Exposes `flushDebouncedGeneralNotes()` for the livereload handler to call before
+    // location.reload(), so unsaved notes inside the debounce window aren't lost.
+    let flushDebouncedGeneralNotes = () => {};
     (function initGeneralNotes() {
       const textarea = $('general-notes');
       const indicator = $('general-notes-saved');
       textarea.value = generalNotes;
       let debounce;
+      const persist = () => {
+        saveGeneralNotes(generalNotes);
+        indicator.classList.add('show');
+        setTimeout(() => indicator.classList.remove('show'), 1200);
+      };
+      flushDebouncedGeneralNotes = () => {
+        if (debounce) {
+          clearTimeout(debounce);
+          debounce = null;
+          persist();
+        }
+      };
       textarea.addEventListener('input', () => {
         generalNotes = textarea.value;
         updateSubmitEnabled();
         clearTimeout(debounce);
-        debounce = setTimeout(() => {
-          saveGeneralNotes(generalNotes);
-          indicator.classList.add('show');
-          setTimeout(() => indicator.classList.remove('show'), 1200);
-        }, 350);
+        debounce = setTimeout(persist, 350);
       });
+      // Belt-and-suspenders: flush on tab close / navigation too, not just livereload.
+      window.addEventListener('beforeunload', flushDebouncedGeneralNotes);
       updateSubmitEnabled();
     })();
 
@@ -734,16 +822,40 @@
     // (i.e., over http:// — not when opened directly from file://). The bare HTML stays
     // a self-contained artifact; the server is purely additive.
     if (location.protocol === 'http:' || location.protocol === 'https:') {
-      // Livereload — refresh the page when the HTML changes on disk
+      // Livereload — refresh the page when the HTML changes on disk.
+      // Adds an error-handler so a non-livereload 404 endpoint doesn't infinite-reconnect.
+      // Before reloading, flushes any debounced general-notes save (avoids data loss in
+      // the 350ms debounce window) and defers reload if a comment popup is open
+      // (avoids blowing away unsaved popup text).
       try {
         const es = new EventSource('/livereload');
-        es.addEventListener('message', e => {
-          if (typeof e.data === 'string' && e.data.startsWith('reload')) {
-            location.reload();
+        let errorCount = 0;
+        es.addEventListener('error', () => {
+          errorCount++;
+          if (errorCount >= 3) {
+            console.warn('[interactive-spec] livereload endpoint unreachable — closing EventSource');
+            es.close();
           }
         });
-        // If the server isn't actually our server, EventSource will fail silently.
-      } catch (_) { /* no-op */ }
+        es.addEventListener('message', e => {
+          if (typeof e.data !== 'string' || !e.data.startsWith('reload')) return;
+          // Flush any pending debounced save synchronously.
+          if (typeof flushDebouncedGeneralNotes === 'function') flushDebouncedGeneralNotes();
+          // If a popup is open, the dev is mid-typing — defer reload until they close it.
+          if (openPopup) {
+            console.info('[interactive-spec] livereload deferred: comment popup is open');
+            showToast?.('Update pending — close the comment popup to refresh');
+            const onClose = setInterval(() => {
+              if (!openPopup) {
+                clearInterval(onClose);
+                location.reload();
+              }
+            }, 250);
+            return;
+          }
+          location.reload();
+        });
+      } catch (_) { /* no-op — EventSource constructor itself failed */ }
 
       // Direct submit — show the "Send to Claude Code" button in the modal
       const sendBtn = $('send-feedback-btn');
@@ -778,8 +890,19 @@
       if (submittedClose) submittedClose.addEventListener('click', () => $('submitted-modal').classList.remove('open'));
     }
 
-    // ------ spec markdown render (sanitized, via DOMParser — no innerHTML on a string) ------
-    const specMarkdown = $('spec-content').textContent;
+    // ------ spec markdown render ------
+    // The spec content is stored as a JSON string inside <script type="application/json">
+    // so that `</script>` substrings in the markdown body (web-tech specs frequently
+    // contain these in code samples) don't terminate the script tag at parse time.
+    // Safety: DOMPurify sanitizes the rendered HTML before insertion. DOMParser is just
+    // plumbing to convert the sanitized HTML string into nodes we can append safely.
+    let specMarkdown = '';
+    try {
+      specMarkdown = JSON.parse($('spec-content').textContent || '""');
+    } catch (e) {
+      console.warn('[interactive-spec] spec content is not valid JSON; falling back to raw text:', e);
+      specMarkdown = $('spec-content').textContent || '';
+    }
     const renderedHtml = marked.parse(specMarkdown);
     const cleanHtml = DOMPurify.sanitize(renderedHtml);
     const parsed = new DOMParser().parseFromString(cleanHtml, 'text/html');

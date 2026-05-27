@@ -18,6 +18,8 @@ Usage:
 Defaults: directory=. , port=8765
 """
 
+from __future__ import annotations
+
 import http.server
 import json
 import os
@@ -27,24 +29,48 @@ import threading
 import time
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any, IO
 
 FEEDBACK_DIR = Path.home() / ".claude" / "interactive-spec-feedback"
-FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
-(FEEDBACK_DIR / "processed").mkdir(exist_ok=True)
 
-# Track watched HTML files (path → mtime)
+# 1 MiB is plenty for a JSON feedback bundle. Larger is a misuse / DoS attempt.
+MAX_BODY_BYTES = 1 * 1024 * 1024
+
+# Track watched HTML files (path → mtime). Guarded by _watched_lock.
 _watched: dict[Path, float] = {}
 _watched_lock = threading.Lock()
+_first_sweep_done = False  # so an empty served dir at startup doesn't suppress reloads forever
 
-# SSE clients (each is a wfile we can write keep-alive + reload events to)
-_sse_clients: list = []
+# SSE clients. Each entry is (wfile, lock) so concurrent broadcasts and keepalives
+# never interleave bytes on the same socket. Guarded by _sse_clients_lock.
+_sse_clients: list[tuple[IO[bytes], threading.Lock]] = []
 _sse_clients_lock = threading.Lock()
+
+# Port the server is listening on — set in main(), read by allowed_origins().
+_SERVER_PORT: int = 0
+
+
+def _allowed_origins() -> set[str]:
+    """Origins permitted to call /submit-feedback. Anything else is rejected as CSRF."""
+    return {
+        f"http://localhost:{_SERVER_PORT}",
+        f"http://127.0.0.1:{_SERVER_PORT}",
+    }
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
-        # Quieter log — just one line per request, on stderr
+        # Suppress default 3-line logs that drown SSE keepalive output.
         sys.stderr.write(f"[serve] {self.command} {self.path}\n")
+
+    def _cors_headers(self) -> None:
+        # Static reflection of the current request's Origin if allowed; otherwise no CORS.
+        # This is consistent across success and error paths so cross-origin clients see
+        # the same shape regardless of outcome.
+        origin = self.headers.get("Origin", "")
+        if origin in _allowed_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
 
     def do_GET(self):
         if self.path == "/livereload":
@@ -57,73 +83,139 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._handle_submit()
             return
         self.send_response(HTTPStatus.NOT_FOUND)
+        self._cors_headers()
         self.end_headers()
 
-    def _handle_submit(self):
+    # ------------------------------------------------------------------
+    # /submit-feedback
+    # ------------------------------------------------------------------
+    def _handle_submit(self) -> None:
+        # CSRF gate: only accept requests whose Origin is the localhost address we bound to.
+        # Without this, any tab the dev opens in any browser can POST text/plain JSON to
+        # 127.0.0.1:<port> and write attacker-shaped feedback that Claude later consumes.
+        origin = self.headers.get("Origin", "")
+        if origin not in _allowed_origins():
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Origin not allowed. /submit-feedback only accepts same-origin requests "
+                f"from one of {sorted(_allowed_origins())}.",
+            )
+            return
+
+        # Cap the body to prevent local OOM via a fake Content-Length.
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length).decode("utf-8") if length else "{}"
-            payload = json.loads(body)
-            session = payload.get("feedback_session", {})
-            spec_path = session.get("spec_path", "unknown")
-            slug = Path(spec_path).stem or "feedback"
-            timestamp = int(time.time())
-            out_file = FEEDBACK_DIR / f"{slug}-{timestamp}.json"
-            out_file.write_text(json.dumps(payload, indent=2))
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(json.dumps({"saved": str(out_file), "slug": slug}).encode())
-            sys.stderr.write(f"[serve] feedback saved → {out_file}\n")
-        except (json.JSONDecodeError, OSError, ValueError) as exc:
-            self.send_response(HTTPStatus.BAD_REQUEST)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps({"error": str(exc)}).encode())
+        except ValueError:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
+            return
+        if length > MAX_BODY_BYTES:
+            self._send_error_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"Body too large ({length} bytes; max {MAX_BODY_BYTES}).",
+            )
+            return
 
-    def _serve_sse(self):
+        # Read + parse JSON.
+        try:
+            body = self.rfile.read(length).decode("utf-8") if length else "{}"
+        except (ConnectionError, UnicodeDecodeError) as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, f"Could not read body: {exc.__class__.__name__}")
+            return
+
+        try:
+            payload: Any = json.loads(body)
+        except json.JSONDecodeError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, f"Invalid JSON: {exc.msg} at line {exc.lineno}")
+            return
+
+        if not isinstance(payload, dict):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Payload must be a JSON object")
+            return
+
+        session = payload.get("feedback_session", {}) if isinstance(payload.get("feedback_session"), dict) else {}
+        spec_path = str(session.get("spec_path", "unknown"))
+        slug = Path(spec_path).stem or "feedback"
+        timestamp = int(time.time())
+        out_file = FEEDBACK_DIR / f"{slug}-{timestamp}.json"
+
+        # Persist. I/O errors get 500 (server problem), not 400 (client problem).
+        try:
+            out_file.write_text(json.dumps(payload, indent=2))
+        except OSError:
+            # Don't echo the OSError verbatim — paths and errno strings leak filesystem info.
+            self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "Failed to persist feedback file")
+            return
+
+        # Success.
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/json")
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(json.dumps({"saved": str(out_file), "slug": slug}).encode())
+        sys.stderr.write(f"[serve] feedback saved → {out_file}\n")
+
+    def _send_error_json(self, status: HTTPStatus, message: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(json.dumps({"error": message}).encode())
+
+    # ------------------------------------------------------------------
+    # /livereload (SSE)
+    # ------------------------------------------------------------------
+    def _serve_sse(self) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self._cors_headers()
         self.end_headers()
+
+        # Per-client write lock — ensures broadcast_reload and keepalive never
+        # interleave bytes on the same wfile.
+        client_lock = threading.Lock()
+        entry = (self.wfile, client_lock)
         with _sse_clients_lock:
-            _sse_clients.append(self.wfile)
+            _sse_clients.append(entry)
+
         try:
-            # Send initial hello
-            self.wfile.write(b": connected\n\n")
-            self.wfile.flush()
+            with client_lock:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
             # Keep the connection open — actual reload events are pushed from the watcher thread.
             while True:
                 time.sleep(20)
                 try:
-                    self.wfile.write(b": keepalive\n\n")
-                    self.wfile.flush()
+                    with client_lock:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     break
         finally:
             with _sse_clients_lock:
-                if self.wfile in _sse_clients:
-                    _sse_clients.remove(self.wfile)
+                if entry in _sse_clients:
+                    _sse_clients.remove(entry)
 
 
-def broadcast_reload(changed_path: Path):
+def broadcast_reload(changed_path: Path) -> None:
     """Push a reload event to every connected SSE client."""
     payload = f"data: reload {changed_path.name}\n\n".encode()
     with _sse_clients_lock:
         clients = list(_sse_clients)
-    for client in clients:
+    for wfile, client_lock in clients:
         try:
-            client.write(payload)
-            client.flush()
+            with client_lock:
+                wfile.write(payload)
+                wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ValueError):
             pass
 
 
-def file_watcher(root: Path):
+def file_watcher(root: Path) -> None:
     """Poll the served directory for .html mtime changes. Push reload events on change."""
+    global _first_sweep_done
+    consecutive_errors = 0
     while True:
         time.sleep(0.5)
         try:
@@ -134,11 +226,11 @@ def file_watcher(root: Path):
                 except OSError:
                     continue
             with _watched_lock:
-                # First sweep: just record
-                if not _watched:
+                if not _first_sweep_done:
                     _watched.update(current)
+                    _first_sweep_done = True
                     continue
-                # Subsequent sweeps: compare
+                # Subsequent sweeps: compare and broadcast on changes.
                 for path, mtime in current.items():
                     prev = _watched.get(path)
                     if prev is None or mtime != prev:
@@ -149,8 +241,15 @@ def file_watcher(root: Path):
                 for path in list(_watched.keys()):
                     if path not in current:
                         _watched.pop(path, None)
-        except Exception as exc:
-            sys.stderr.write(f"[serve] watcher error: {exc}\n")
+            consecutive_errors = 0
+        except (OSError, ValueError) as exc:
+            # Transient FS errors are recoverable. Anything else (programming bugs:
+            # AttributeError, TypeError, etc.) propagates and kills the thread loudly.
+            consecutive_errors += 1
+            sys.stderr.write(f"[serve] watcher error ({consecutive_errors}): {exc}\n")
+            if consecutive_errors >= 10:
+                sys.stderr.write("[serve] watcher giving up after 10 consecutive errors\n")
+                return
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -158,13 +257,20 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
-def main():
+def main() -> None:
+    global _SERVER_PORT
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
     if not root.is_dir():
         sys.stderr.write(f"Not a directory: {root}\n")
         sys.exit(1)
     os.chdir(root)
+
+    # Filesystem side effects belong in main(), not at import time.
+    FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
+    (FEEDBACK_DIR / "processed").mkdir(exist_ok=True)
+
+    _SERVER_PORT = port
 
     threading.Thread(target=file_watcher, args=(root,), daemon=True).start()
 
@@ -174,7 +280,7 @@ def main():
         print(f"  url:      http://localhost:{port}/")
         print(f"  feedback: {FEEDBACK_DIR}")
         print(f"  livereload: SSE at /livereload")
-        print(f"  submit:   POST /submit-feedback")
+        print(f"  submit:   POST /submit-feedback  (Origin-gated)")
         print(f"")
         print(f"Open any *.html in the served dir at http://localhost:{port}/<file>.html")
         print(f"Stop with Ctrl-C.")

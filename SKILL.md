@@ -84,9 +84,19 @@ Things to skip:
 
 Save to `<spec-path>.html` — same directory, same basename, `.html` extension. So `docs/superpowers/specs/2026-05-21-onboarding-design.md` becomes `docs/superpowers/specs/2026-05-21-onboarding-design.html`.
 
-Set `data-spec-path` and `data-spec-title` on the `<body>` element — the comment payload includes these so Claude knows what spec the feedback refers to.
+Set `data-spec-path` and `data-spec-title` on the `<body>` element — the comment payload includes these so Claude knows what spec the feedback refers to. `data-spec-path` MUST be the real on-disk path the consume-feedback phase will use to find the source markdown — never a notional path like `docs/superpowers/specs/...` if the file actually lives elsewhere.
 
-The HTML must be self-contained and openable from `file://` with no build step. Use Tailwind, marked.js, and DOMPurify via CDN. Vanilla JS for everything else. One file, period.
+The HTML must be self-contained and openable from `file://` (with internet for the CDN scripts on first paint — Tailwind, marked.js, DOMPurify). Vanilla JS for everything else. One file, period.
+
+**Embedding the spec markdown — JSON-encode it.** The spec markdown lives inside `<script type="application/json" id="spec-content">...</script>` as a single JSON string:
+
+```html
+<script type="application/json" id="spec-content">
+"# Your spec title\n\n## Background\n\nThe spec content with any `</script>` inside\nstays safe because JSON escapes it as `<\/script>` automatically."
+</script>
+```
+
+The runtime does `JSON.parse(textContent)` to recover the original markdown string. This protects against the otherwise-fatal case of a `</script>` substring in the spec body (web-tech specs love these in code samples) terminating the script tag at parse time and breaking the Spec view.
 
 ### 6. Validate it works
 
@@ -95,7 +105,8 @@ Sanity-check by reading the file:
 - Does the four-view toggle (Live / Annotated / Comment / Spec) work?
 - Are `data-commentable` elements generous enough?
 - Are there mock values or behaviors the spec doesn't commit to? Flag those in Annotated view rather than letting them ossify silently.
-- Is the spec markdown fully embedded in the `#spec-content` block?
+- Is the spec markdown fully embedded in the `#spec-content` block, as a valid JSON string?
+- Is `data-spec-path` the real path of the source spec (not a notional one)?
 
 ### 7. Tell the user
 
@@ -184,7 +195,12 @@ When the user's message is a short trigger phrase ("submitted", "feedback ready"
    ```bash
    ls -t ~/.claude/interactive-spec-feedback/*.json 2>/dev/null
    ```
-2. **Pick the most recent file** (the first entry). If there are no files, tell the user nothing's pending and ask if they meant something else.
+2. **Pick the most recent file** (the first entry).
+   **If the directory is empty,** there may be a small race between the user clicking "Send" and typing "submitted" — the file may still be writing. Poll once after ~1s:
+   ```bash
+   sleep 1 && ls -t ~/.claude/interactive-spec-feedback/*.json 2>/dev/null
+   ```
+   If still empty after the poll, tell the user nothing was found and ask whether they meant something else (and remind them that `serve.sh` must be running for the Send button to write the file).
 3. **Read it** and treat its `feedback_session` payload identically to a pasted feedback bundle. Run the full consume-feedback phase.
 4. **After applying, move the file** to `~/.claude/interactive-spec-feedback/processed/` so it isn't re-consumed on the next trigger:
    ```bash

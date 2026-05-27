@@ -199,7 +199,7 @@
   </style>
 </head>
 <body data-view="live" class="bg-gray-50 min-h-screen"
-      data-spec-path="docs/superpowers/specs/2026-05-21-onboarding-checklist-design.md"
+      data-spec-path="evals/sample-specs/2026-05-21-onboarding-checklist-design.md"
       data-spec-title="Onboarding Checklist Design"
       data-state="collapsed">
 
@@ -239,16 +239,16 @@
       <p class="text-gray-600 mb-8">Your workspace is empty. Let's get you set up.</p>
       <div class="grid grid-cols-3 gap-4">
         <div class="bg-white border border-gray-200 rounded-xl p-6">
-          <div class="text-xs font-semibold text-gray-500 uppercase">Projects</div>
+          <div class="text-xs font-semibold text-gray-500 uppercase">Repositories</div>
           <div class="text-3xl font-bold mt-2 text-gray-900">0</div>
         </div>
         <div class="bg-white border border-gray-200 rounded-xl p-6">
-          <div class="text-xs font-semibold text-gray-500 uppercase">Tasks</div>
+          <div class="text-xs font-semibold text-gray-500 uppercase">Active scans</div>
           <div class="text-3xl font-bold mt-2 text-gray-900">0</div>
         </div>
         <div class="bg-white border border-gray-200 rounded-xl p-6">
-          <div class="text-xs font-semibold text-gray-500 uppercase">Members</div>
-          <div class="text-3xl font-bold mt-2 text-gray-900">1</div>
+          <div class="text-xs font-semibold text-gray-500 uppercase">Findings</div>
+          <div class="text-3xl font-bold mt-2 text-gray-900">0</div>
         </div>
       </div>
     </div>
@@ -282,10 +282,10 @@
 
       <ol class="px-2 py-2" data-commentable data-label="Step list — 5 steps in spec-defined order">
 
-        <li class="step-row complete flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 1: Create your first project (shown complete)">
+        <li class="step-row complete flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 1: Connect your first repository (shown complete)">
           <div class="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs flex-shrink-0">✓</div>
           <div class="flex-1">
-            <div class="text-sm font-medium step-text">Create your first project</div>
+            <div class="text-sm font-medium step-text">Connect your first repository</div>
             <div class="text-xs text-gray-500">~2 min</div>
           </div>
         </li>
@@ -298,26 +298,26 @@
           </div>
         </li>
 
-        <li class="step-row active flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 3: Import your data (active step — indigo left border)">
+        <li class="step-row active flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 3: Run your first scan (active step — indigo left border)">
           <div class="w-6 h-6 rounded-full border-2 border-indigo-600 flex-shrink-0"></div>
           <div class="flex-1">
-            <div class="text-sm font-medium step-text">Import your data</div>
+            <div class="text-sm font-medium step-text">Run your first scan</div>
             <div class="text-xs text-gray-500">~5 min · Next up</div>
           </div>
         </li>
 
-        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 4: Customize your workspace (incomplete, dimmed)">
+        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 4: Configure a policy (incomplete, dimmed)">
           <div class="w-6 h-6 rounded-full border-2 border-gray-300 flex-shrink-0"></div>
           <div class="flex-1">
-            <div class="text-sm font-medium step-text">Customize your workspace</div>
+            <div class="text-sm font-medium step-text">Configure a policy</div>
             <div class="text-xs text-gray-500">~3 min</div>
           </div>
         </li>
 
-        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 5: Set up notifications (incomplete, dimmed)">
+        <li class="step-row dimmed flex items-start gap-3 px-3 py-3 rounded-lg" data-commentable data-label="Step 5: Review your first finding (incomplete, dimmed)">
           <div class="w-6 h-6 rounded-full border-2 border-gray-300 flex-shrink-0"></div>
           <div class="flex-1">
-            <div class="text-sm font-medium step-text">Set up notifications</div>
+            <div class="text-sm font-medium step-text">Review your first finding</div>
             <div class="text-xs text-gray-500">~2 min</div>
           </div>
         </li>
@@ -427,11 +427,11 @@ A persistent panel anchored to the bottom-right of every authenticated page, col
 
 The checklist contains exactly these five steps, in this order:
 
-1. **Create your first project** — links to the New Project page. Marked complete when at least one project exists.
+1. **Connect your first repository** — links to the Connect page. Marked complete when at least one repo is connected.
 2. **Invite a teammate** — opens the invite modal. Marked complete after the first invite is sent (even if not accepted).
-3. **Import your data** — links to the Import page. Marked complete after the first import finishes successfully.
-4. **Customize your workspace** — links to the Settings page. Marked complete after the user saves any settings change.
-5. **Set up notifications** — links to the Notifications page. Marked complete after the user enables any notification.
+3. **Run your first scan** — links to the Scan page. Marked complete after the first scan completes successfully.
+4. **Configure a policy** — links to the Policies page. Marked complete after the user saves any policy change.
+5. **Review your first finding** — links to the Findings page. Marked complete after the user opens any finding detail page.
 
 Each step displays a one-line description and an estimated time ("~2 min"). Time estimates: 2, 1, 5, 3, 2 minutes.
 
@@ -488,7 +488,7 @@ Each step displays a one-line description and an estimated time ("~2 min"). Time
       4: {
         title: "Step list — order is spec-defined",
         spec: "From § Steps: 'exactly these five steps, in this order'. Reordering would break the spec.",
-        openQuestions: ["What if a user qualifies for a step out of order (e.g., imports data before creating a project)?"]
+        openQuestions: ["What if a user qualifies for a step out of order (e.g., configures a policy before connecting a repo)?"]
       },
       5: {
         title: "Completed step styling",
